@@ -1,22 +1,26 @@
 use std::collections::HashMap;
+// use std::thread::ThreadId;
 
-use std::fs::File;
-use std::io::Read;
+// use std::fs::File;
+// use std::io::Read;
 use std::vec::Vec;
 use std::error::Error as StdError;
 use std::pin::Pin;
 use std::future::Future;
 use std::time::Duration;
-use std::{env, process::exit};
+use std::env;
 
 use serde::{Deserialize, Serialize};
 use serde_json;
 
+use teloxide::prelude::*;
+use teloxide::types::{ChatId, ThreadId};
+
 use log::{info, debug};
 
-use reqwest::Url;
+// use reqwest::Url;
 use reqwest;
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{ACCEPT, CONTENT_TYPE};
 
 use rust_decimal::Decimal;
 
@@ -24,21 +28,22 @@ use thousands::{Separable, SeparatorPolicy, digits};
 
 use matrix_sdk::{
     config::SyncSettings,
-    ruma::events::room::{
-        member::StrippedRoomMemberEvent,
-        message::{MessageType, OriginalSyncRoomMessageEvent, RoomMessageEventContent},
-    },
+    ruma::events::room::message::{MessageType, OriginalSyncRoomMessageEvent, RoomMessageEventContent},
+    
     Client as MatrixClient, Room, RoomState,
 };
 
 use indoc::formatdoc;
 
-use tokio::{task, time};
+use tokio::time;
+// use tokio::runtime::Handle;
 use tokio_postgres::{Client, Error, NoTls};
 use tokio_postgres::types::Type;
 
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;
+
+use chrono;
 
 
 
@@ -54,6 +59,10 @@ struct Matrix {
     
 }
 
+struct Telegram {
+    
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(untagged)]
 enum SqlValue {
@@ -65,20 +74,22 @@ enum SqlValue {
     // Add more types here as needed.
 }
 
-#[derive(Debug, Deserialize)]
-struct DatabaseConfig {
-    hostaddr: String,
-    port: u16,
-    user: String,
-    password: String,
-    dbname: String,
-    matrixuser: String,
-    matrixpassword: String,
-    matrixroom: String,
-    matrixtoken: String,
-    matrixhomeserver: String,
-    slotschedule: u16,
-}
+// #[derive(Debug, Deserialize)]
+// struct DatabaseConfig {
+//     hostaddr: String,
+//     port: u16,
+//     user: String,
+//     password: String,
+//     dbname: String,
+//     matrixuser: String,
+//     matrixpassword: String,
+//     matrixroom: String,
+//     matrixtoken: String,
+//     matrixhomeserver: String,
+//     slotschedule: u16,
+// }
+
+
 
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -93,6 +104,8 @@ struct MatrixAuth {
 struct Blocks {
     epoch_no: i64,
     blocks_forged: i64,
+    blocks_expected: i64,
+    slots_assigned: i64
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -128,16 +141,29 @@ struct PoolStats {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn StdError>>  {
 
+    // console_subscriber::init();
+
+    console_subscriber::ConsoleLayer::builder()
+    // set how long the console will retain data from completed tasks
+    // .retention(Duration::from_secs(60))
+    // set the address the server is bound to
+    .server_addr(([0, 0, 0, 0], 6669))
+    // ... other configurations ...
+    .init();
+
     tokio::task::spawn(async {
 
             let matrix_homeserver = env::var("MATRIX_HOMESERVER").expect("Error: MATRIX_HOMESERVER not found");
+            // let matrix_homeserver: &str = "https://matrix.forum.balanceanalytics.io";
             let matrix_user = env::var("MATRIX_USER").expect("Error: MATRIX_USER not found");
+            // let matrix_user: &str = "@balance_bot:forum.balanceanalytics.io";
             let matrix_password = env::var("MATRIX_PASSWORD").expect("Error: MATRIX_PASSWORD not found");
-            
 
             // tracing_subscriber::fmt::init();
             
             Matrix::login_and_sync(matrix_homeserver, &matrix_user, &matrix_password).await?;
+            // Matrix::login_and_sync(matrix_homeserver.to_string(), &matrix_user, &matrix_password).await?;
+            
             Ok::<(), anyhow::Error>(())
 
 
@@ -152,32 +178,59 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
     let mut prevdelegators: Vec<HashMap<String, String>> = vec![];
     let mut prevpoolstake: Vec<HashMap<String, Decimal>> = vec![];
 
-    let mut interval = time::interval(Duration::from_secs(60));
+    let mut interval_60 = time::interval(Duration::from_secs(60));
+    // let interval_05 = time::interval(Duration::from_secs(5));
 
 
         loop {
-            interval.tick().await;
+            interval_60.tick().await;
 
             let mut tasks = FuturesUnordered::<Pin<Box<dyn Future<Output = String>>>>::new();
             
             tasks.push(Box::pin(blocks(&mut prevforged)));
             tasks.push(Box::pin(delegators(&mut prevdelegators)));
             tasks.push(Box::pin(stake(&mut prevpoolstake)));
+            // tasks.push(Box::pin(runtime_tasks()));
 
             while let Some(result) = tasks.next().await {
                 println!("{}", result);
 
             }
         }
+
+        // loop {
+        //     interval_05.tick().await;
+
+        //     let mut tasks = FuturesUnordered::<Pin<Box<dyn Future<Output = String>>>>::new();
+
+        //     tasks.push(Box::pin(runtime_tasks()));
+
+        //     while let Some(result) = tasks.next().await {
+        //         println!("{}", result);
+
+        //     }
+        // }
+
     }
 
+    
 
 
+    // async fn runtime_tasks() -> String {
+    //     println!("Performing runtime task check");
+    //     let metrics = Handle::current().metrics();
+    //   //  let metrics: tokio::runtime::RuntimeMetrics = tokio::runtime::Handle::current().metrics();
+
+    //     let n = metrics.num_alive_tasks();
+    //     println!("Runtime has {} active tasks", n);
+
+    //     "Task - Runtime Tasks Check Complete".to_owned()
+    // }
     
 
     async fn blocks(prevforged: &mut Vec<HashMap<String, i64>>) -> String {
         let db = Database::new().await.expect("Problem with db connection");
-        db.ping().await;
+        // db.ping().await;
     
         let curforged = db.fetch_block_data("Select * from balance.bot_blocks_forged").await.expect("Problem with pull latest block forge data");
 
@@ -186,26 +239,38 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
             println!("Startup block forge data loaded");
 
         } else {
-            let slots_assigned = env::var("SLOTS_ASSIGNED").expect("Error: SLOTS_ASSIGNED not found");
-            println!("Checking for block forge updates {}", slots_assigned);
+             
+            // let slots_assigned = env::var("SLOTS_ASSIGNED").expect("Error: SLOTS_ASSIGNED not found");
+            // let slots_assigned: i64 = 78;
+
+            let map =  serde_json::to_string(&prevforged[0]).unwrap();
+            let p: Blocks = serde_json::from_str(&map).expect("REASON");
+
+            println!("Checking for block forge updates {} {:?}", p.slots_assigned, chrono::offset::Local::now());
+
             let blockdiff: Vec<_> = curforged.into_iter().filter(|item| !prevforged.contains(item)).collect();
 
             if blockdiff.is_empty() {
-                        println!(" -- No new blocks forged");
+                
+                        println!(" -- No new block or slot data");
+
                         
                     } else {
-                        println!(" -- New blocks forged!  Sending message....");
+                        println!(" -- New block or slot data!  Sending message....");
         
                         
-                        let slots_assigned = env::var("SLOTS_ASSIGNED").expect("Error: SLOTS_ASSIGNED not found");
+                        //let slots_assigned = env::var("SLOTS_ASSIGNED").expect("Error: SLOTS_ASSIGNED not found");
+                        // let slots_assigned: i64 = 78;
         
                         let map =  serde_json::to_string(&blockdiff[0]).unwrap();
                         let p: Blocks = serde_json::from_str(&map).expect("REASON");
                         
-                        let blockmsg: String = format!("⚒️   {} / {}  blocks forged for epoch  {}", p.blocks_forged, &slots_assigned, p.epoch_no);
+                        let blockmsg: String = format!("⚒️   {} / {} / {}  - Epoch  {}", p.blocks_forged, p.blocks_expected, p.slots_assigned, p.epoch_no);
                        
         
-                        Matrix::message(&blockmsg).await.expect("REASON");
+                        //Matrix::message(&blockmsg).await.expect("REASON");
+
+                        Telegram::message(&blockmsg).await.expect("REASON");
                         
                         
                         *prevforged = blockdiff.clone();
@@ -217,7 +282,7 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
 
     async fn delegators(prevdelegators: &mut Vec<HashMap<String, String>>) -> String {
         let db = Database::new().await.expect("Problem with db connection");
-        db.ping().await;
+        // db.ping().await;
 
         let curdelegators = db.fetch_delegator_data("Select * from balance.bot_delegator_list").await.expect("Problem with pulling latest delegator data");
 
@@ -238,15 +303,15 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
     
                     println!(" -- New departures found....processing");
     
-                    for (i, row_map) in departures.iter().enumerate() {
+                    for (_i, row_map) in departures.iter().enumerate() {
     
-                        for (key, value) in row_map.iter() {
+                        for (_key, value) in row_map.iter() {
     
                             let addressquery: String = format!("Select * From balance.bot_address_value('{}')", value);
     
                             let departuredata = db.fetch_address_data(&addressquery).await.expect("REASON");
     
-                            let serialized = serde_json::to_string(&departuredata).unwrap();;
+                            let serialized = serde_json::to_string(&departuredata).unwrap();
                             let deserialized: Vec<Address> = serde_json::from_str(&serialized).unwrap();
     
                             let policy = SeparatorPolicy {
@@ -264,7 +329,9 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
                                 ▫️  Stake Address  {}
                                 ▫️  To  {}"#, ada, address, newpool);
     
-                            Matrix::message(&departuresmsg).await.expect("REASON");
+                            //Matrix::message(&departuresmsg).await.expect("REASON");
+
+                            Telegram::message(&departuresmsg).await.expect("REASON");
     
                             *prevdelegators = curdelegators.clone();
     
@@ -282,15 +349,15 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
     
                     println!(" -- New arrivals found....processing");
     
-                    for (i, row_map) in arrivals.iter().enumerate() {
+                    for (_i, row_map) in arrivals.iter().enumerate() {
     
-                        for (key, value) in row_map.iter() {
+                        for (_key, value) in row_map.iter() {
     
                             let addressquery: String = format!("Select * From balance.bot_address_value('{}')", value);
     
                             let arrivaldata = db.fetch_address_data(&addressquery).await.expect("REASON");
     
-                            let serialized = serde_json::to_string(&arrivaldata).unwrap();;
+                            let serialized = serde_json::to_string(&arrivaldata).unwrap();
                             let deserialized: Vec<Address> = serde_json::from_str(&serialized).unwrap();
     
                             let policy = SeparatorPolicy {
@@ -309,7 +376,9 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
                                     ▫️  Stake Address  {}
                                     ▫️  From  {}"#, ada, address, prevpool);
     
-                                Matrix::message(&arrivalsmsg).await.expect("REASON");
+                                //Matrix::message(&arrivalsmsg).await.expect("REASON");
+
+                                Telegram::message(&arrivalsmsg).await.expect("REASON");
     
                                 *prevdelegators = curdelegators.clone();
     
@@ -320,7 +389,9 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
                                 ✅   {} ₳  Delegation Arriving   👏 
                                     ▫️  Stake Address  {}"#, ada, address);
     
-                                Matrix::message(&arrivalsmsg).await.expect("REASON");
+                                //Matrix::message(&arrivalsmsg).await.expect("REASON");
+
+                                Telegram::message(&arrivalsmsg).await.expect("REASON");
     
                                 *prevdelegators = curdelegators.clone();
     
@@ -338,7 +409,7 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
 
     async fn stake(prevpoolstake: &mut Vec<HashMap<String, Decimal>>) -> String {
         let db = Database::new().await.expect("Problem with db connection");
-        db.ping().await;
+        // db.ping().await;
 
         let curpoolstake = db.fetch_poolstake_data("Select * From balance.bot_live_stake").await.expect("REASON");
 
@@ -351,8 +422,8 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
 
             let stakediff: Vec<_> = curpoolstake.clone().into_iter().filter(|item| !prevpoolstake.contains(item)).collect();
 
-            let curstakeserialized2 = serde_json::to_string(&curpoolstake).unwrap();
-            let curstakedeserialized2: Vec<PoolStake> = serde_json::from_str(&curstakeserialized2).unwrap();
+            // let curstakeserialized2 = serde_json::to_string(&curpoolstake).unwrap();
+            // let curstakedeserialized2: Vec<PoolStake> = serde_json::from_str(&curstakeserialized2).unwrap();
             
 
             if stakediff.is_empty() {
@@ -380,20 +451,24 @@ async fn main() -> Result<(), Box<dyn StdError>>  {
                 if diff < negativebuffer  {
 
                     let value = diff.separate_by_policy(policy);
-                    let totalvalue = curstakedeserialized[0].live_stake.separate_by_policy(policy);
+                    // let totalvalue = curstakedeserialized[0].live_stake.separate_by_policy(policy);
                     let stakemsg: String = format!("❌   Live Stake   ⬇️   {} ₳", value);
                     
-                    Matrix::message(&stakemsg).await.expect("REASON");
+                    //Matrix::message(&stakemsg).await.expect("REASON");
+
+                    Telegram::message(&stakemsg).await.expect("REASON");
                     
                     *prevpoolstake = curpoolstake.clone();
 
                 } else if diff > positivebuffer {
 
                     let value = diff.separate_by_policy(policy);
-                    let totalvalue = curstakedeserialized[0].live_stake.separate_by_policy(policy);
+                    // let totalvalue = curstakedeserialized[0].live_stake.separate_by_policy(policy);
                     let stakemsg: String = format!("✅   Live Stake   ⬆️   {} ₳", value);
 
-                    Matrix::message(&stakemsg).await.expect("REASON");
+                    //Matrix::message(&stakemsg).await.expect("REASON");
+
+                    Telegram::message(&stakemsg).await.expect("REASON");
                     
                     *prevpoolstake = curpoolstake.clone();
 
@@ -413,10 +488,14 @@ impl Database {
     async fn new() -> Result<Self, Error> {
 
         let host_address = env::var("HOST_ADDRESS").expect("Error: HOST_ADDRESS not found");
+        // let host_address = "10.10.88.8";
         let port = env::var("PORT").expect("Error: PORT not found");
+        // let port = 5432;
         let user = env::var("USER").expect("Error: USER not found");
+        // let user = "gilbertnm";
         let password = env::var("PASSWORD").expect("Error: PASSWORD not found");
         let db_name = env::var("DB_NAME").expect("Error: DB_NAME not found");
+        // let db_name = "cexplorer";
         
 
         let connect_params = format!(
@@ -437,16 +516,16 @@ impl Database {
         Ok(Self { client })
     }
 
-    async fn ping(&self) -> Result<(), Error> {
-        match self.client.simple_query("SELECT 1;").await {
-            Ok(_) => {
-                //let timestamp = Utc::now();
-                println!("Successfully connected to the database.");
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
-    }
+    // async fn ping(&self) -> Result<(), Error> {
+    //     match self.client.simple_query("SELECT 1;").await {
+    //         Ok(_) => {
+    //             //let timestamp = Utc::now();
+    //             println!("Successfully connected to the database.");
+    //             Ok(())
+    //         }
+    //         Err(e) => Err(e),
+    //     }
+    // }
 
     async fn fetch_block_data(&self, query: &str) -> Result<Vec<HashMap<String, i64>>, Box<dyn std::error::Error>> {
         
@@ -591,49 +670,77 @@ impl Database {
 }
 
 
+impl Telegram {
+
+    async fn message(query: &str) -> Result<(), Box<dyn StdError>> {
+
+        let telegram_chat_id = env::var("TELEGRAM_CHAT_ID").expect("Error: TELEGRAM_CHAT_ID not found");
+        let telegram_thread_id = env::var("TELEGRAM_THREAD_ID").expect("Error: TELEGRAM_THREAD_ID not found");
+        let telegram_token = env::var("TELEGRAM_TOKEN").expect("Error: TELEGRAM_TOKEN not found");
+
+        let telegram_chat_id_int: i64 = telegram_chat_id.parse::<i64>()?;
+        let telegram_thread_id_int: i32 = telegram_thread_id.parse::<i32>()?;
+
+        let bot = Bot::new(telegram_token);
+        let chat_id = ChatId(telegram_chat_id_int); 
+
+        let thread_id = ThreadId(teloxide::types::MessageId(telegram_thread_id_int));
+
+        bot.send_message(chat_id, query)
+            .message_thread_id(thread_id)
+            .await
+            .expect("Failed to send Telegram message to topic");
+
+        
+        Ok(())
+    }
+
+}
+
 
 impl Matrix {
 
-    async fn new() -> Result<MatrixAuth, Box<dyn StdError>> {
+    // async fn new() -> Result<MatrixAuth, Box<dyn StdError>> {
 
-        let matrix_user = env::var("MATRIX_USER").expect("Error: MATRIX_USER not found");
-        let matrix_password = env::var("MATRIX_PASSWORD").expect("Error: MATRIX_PASSWORD not found");
+    //     let matrix_user = env::var("MATRIX_USER").expect("Error: MATRIX_USER not found");
+    //     let matrix_password = env::var("MATRIX_PASSWORD").expect("Error: MATRIX_PASSWORD not found");
 
-        let mut map = HashMap::new();
-        map.insert("type", "m.login.password");
-        map.insert("user", &matrix_user);
-        map.insert("password", &matrix_password);
-        map.insert("device_id", "balance_bot_service");
+    //     let mut map = HashMap::new();
+    //     map.insert("type", "m.login.password");
+    //     map.insert("user", &matrix_user);
+    //     map.insert("password", &matrix_password);
+    //     map.insert("device_id", "balance_bot_service");
 
-        let client = reqwest::Client::new();
-        let response = client
-            .post("https://matrix.forum.balanceanalytics.io/_matrix/client/r0/login")
-            .header(CONTENT_TYPE, "application/json")
-            .header(ACCEPT, "application/json")
-            .json(&map)
-            .send()
-            .await
-            .unwrap();
+    //     let client = reqwest::Client::new();
+    //     let response = client
+    //         .post("https://matrix.forum.balanceanalytics.io/_matrix/client/r0/login")
+    //         .header(CONTENT_TYPE, "application/json")
+    //         .header(ACCEPT, "application/json")
+    //         .json(&map)
+    //         .send()
+    //         .await
+    //         .unwrap();
 
-            let authdata: MatrixAuth = response.json::<MatrixAuth>().await?;
-            println!("Matrix Access Token {}", authdata.access_token);
+    //         let authdata: MatrixAuth = response.json::<MatrixAuth>().await?;
+    //         println!("Matrix Access Token {}", authdata.access_token);
 
-        Ok(authdata)
-    }
+    //     Ok(authdata)
+    // }
 
     async fn message(query: &str) -> Result<(), Box<dyn StdError>> {
 
         let matrix_room = env::var("MATRIX_ROOM").expect("Error: MATRIX_ROOM not found");
+        // let matrix_room = "!xtRbbJaidAAuHLbxtG:forum.balanceanalytics.io";
         let matrix_token = env::var("MATRIX_TOKEN").expect("Error: MATRIX_TOKEN not found");
 
-        let mut url: String = format!("https://matrix.forum.balanceanalytics.io/_matrix/client/r0/rooms/{}/send/m.room.message?access_token={}", matrix_room, matrix_token);
+        let url: String = format!("https://matrix.forum.balanceanalytics.io/_matrix/client/r0/rooms/{}/send/m.room.message?access_token={}", matrix_room, matrix_token);
 
         let mut map = HashMap::new();
         map.insert("msgtype", "m.text");
         map.insert("body", query);
 
         let client = reqwest::Client::new();
-        let response = client
+        let _response = client
             .post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json")
@@ -706,7 +813,7 @@ impl Matrix {
 
             let poolstatsdata = db.fetch_address_data(&poolstatsquery).await.unwrap();
 
-            let serialized = serde_json::to_string(&poolstatsdata).unwrap();;
+            let serialized = serde_json::to_string(&poolstatsdata).unwrap();
             let deserialized: Vec<PoolStats> = serde_json::from_str(&serialized).unwrap();
 
             let policy = SeparatorPolicy {

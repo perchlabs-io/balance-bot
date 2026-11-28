@@ -1,7 +1,13 @@
 services:
   service:
     build: .
+    networks:
+      - balance_network
     ports:
-      - 8000:8000
+      - "6669:6669"
+      - "8000:8000"
     env_file:
       - .env
+
+networks:
+  balance_network:
