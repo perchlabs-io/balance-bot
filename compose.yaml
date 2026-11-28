@@ -1,6 +1,7 @@
 services:
   service:
     build: .
+    restart: unless-stopped
     networks:
       - balance_network
     ports:
