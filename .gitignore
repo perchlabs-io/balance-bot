@@ -1,3 +1,6 @@
 /target
 config.yaml
+config.yaml.old
 .env
+.DS_Store
+.cursor/handoff.md
