@@ -25,7 +25,7 @@ A code change does not reach the host until the image is rebuilt and the contain
 
 `main` is the released service. Do not commit on it. Land work in this order, and do not stop between steps once the user has asked for that step:
 
-1. Branch from current `main`. For agent work, name the branch `cursor/` plus a short description.
+1. Branch from current `main`. Name it `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
 2. Commit only the intended files. Never commit `.env`, tokens, or `.cursor/handoff.md`.
 3. Push the branch.
 4. Open a pull request into `main`. Use `.github/PULL_REQUEST_TEMPLATE.md` as the body and fill every section from the diff. Do not stop to ask what the description should say.
