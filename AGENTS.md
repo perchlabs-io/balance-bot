@@ -36,4 +36,4 @@ Do not push or merge unless that step was asked for. A request to process the pu
 
 ## Session continuity
 
-Run `/session-handoff` to end a session and `/session-resume` to start one. The skills are in `.cursor/skills/`. The hand-off writes `.cursor/handoff.md` (gitignored). A `sessionStart` hook (`.cursor/hooks.json`) adds that file to every new chat. The hook fires only when a chat is created, not when one is resumed or summarized, so run `/session-resume` when returning to an older chat. Lasting knowledge goes in this file. Short-lived state goes in the hand-off file. Never put secret values in the hand-off.
+Run `/abra-handoff` to end a session and `/abra-resume` to start one. The hand-off writes `.cursor/handoff.md` (gitignored). A shared `sessionStart` hook on this Mac adds that file to every new chat. The hook fires only when a chat is created, not when one is resumed or summarized, so run `/abra-resume` when returning to an older chat. Lasting knowledge goes in this file. Short-lived state goes in the hand-off file. Never put secret values in the hand-off.
