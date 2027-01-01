@@ -31,11 +31,11 @@ The canonical branch, pull-request, merge, and after-merge cleanup path lives in
 
 - Agents never merge. The user reviews and merges.
 - Never commit or push directly to `main`.
-- Name a feature branch `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
+- Fetch, then branch from current `origin/main`. Name a feature branch `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
 - Commit only the intended files. Never commit `.env`, tokens, or `.cursor/handoff.md`.
 - Do not commit, push, or open a pull request unless that step was asked for.
 - Open a pull request into `main`. Use `.github/PULL_REQUEST_TEMPLATE.md` as the body and fill every section from the diff. Do not stop to ask what the description should say.
-- After a confirmed merge, this repo follows the shared cleanup path in `branch-path.mdc`.
+- After the user merges, confirm the merge. If the working tree is clean, check out local `main` and run `git pull --ff-only` so it matches GitHub. Then follow the shared cleanup path in `branch-path.mdc`. Do this before any image rebuild.
 
 ## Session continuity
 
