@@ -25,16 +25,17 @@ Matrix sync stops when `matrix.forum.balanceanalytics.io` presents a certificate
 
 ## Working mode
 
-`main` is the released service. Do not commit on it. Land work in this order, and do not stop between steps once the user has asked for that step:
+`main` is the released service.
 
-1. Branch from current `main`. Name it `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
-2. Commit only the intended files. Never commit `.env`, tokens, or `.cursor/handoff.md`.
-3. Push the branch.
-4. Open a pull request into `main`. Use `.github/PULL_REQUEST_TEMPLATE.md` as the body and fill every section from the diff. Do not stop to ask what the description should say.
-5. When the user asks to process or merge the pull request, mark a draft ready and merge it. Do not ask for a second confirmation.
-6. Check out local `main` and pull so it matches GitHub. Do this in the same turn as the merge.
+The canonical branch, pull-request, merge, and after-merge cleanup path lives in the Abra plugin rule `branch-path.mdc`. When a repo-specific rule conflicts with that shared path, the shared path wins. A local exception is not a conflict. Branch naming stays local. If the rule is not in context, read `~/.cursor/plugins/local/abra/rules/branch-path.mdc`. If that file is not available, do not delete any branch, and report that the shared path is not loaded.
 
-Do not push or merge unless that step was asked for. A request to process the pull request and merge includes steps 5 and 6.
+- Agents never merge. The user reviews and merges.
+- Never commit or push directly to `main`.
+- Fetch, then branch from current `origin/main`. Name a feature branch `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
+- Commit only the intended files. Never commit `.env`, tokens, or `.cursor/handoff.md`.
+- Do not commit, push, or open a pull request unless that step was asked for.
+- Open a pull request into `main`. Use `.github/PULL_REQUEST_TEMPLATE.md` as the body and fill every section from the diff. Do not stop to ask what the description should say.
+- After the user merges, confirm the merge. If the working tree is clean, check out local `main` and run `git pull --ff-only` so it matches GitHub. Then follow the shared cleanup path in `branch-path.mdc`. Do this before any image rebuild.
 
 ## Session continuity
 

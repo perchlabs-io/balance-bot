@@ -11,4 +11,4 @@
 
 ## Merge
 
-Ready to merge into `main` when the test plan is checked. No extra confirmation is required if the author already asked to merge.
+The user reviews and merges. Agents do not merge.
