@@ -19,7 +19,7 @@ Keep the poll loop alive. A failed query, an empty address lookup, or a Telegram
 
 Use one Postgres connection and reconnect when it closes. Build the image in release mode. `compose.yaml` restarts the container unless it was stopped on purpose.
 
-A code change does not reach the host until the image is rebuilt and the container is recreated. Build from a local checkout with `DOCKER_HOST=ssh://gilbertnm@10.10.88.3` and `COMPOSE_PROJECT_NAME=balance-bot`. The server does not keep a copy of this source tree. A rebuild does not need an image prune first. After the new container is confirmed healthy, docker image prune, run with the same DOCKER_HOST, removes all dangling images on that host, including the previous bot image. Skip it while a rollback might be needed.
+A code change does not reach the host until the image is rebuilt and the container is recreated. Before an image rebuild, check out local `main` with a clean working tree and confirm it matches `origin/main` after a fetch. The image is built from the checked-out files, so updating `main` in the background is not enough. Build from a local checkout with `DOCKER_HOST=ssh://gilbertnm@10.10.88.3` and `COMPOSE_PROJECT_NAME=balance-bot`. The server does not keep a copy of this source tree. A rebuild does not need an image prune first. After the new container is confirmed healthy, docker image prune, run with the same DOCKER_HOST, removes all dangling images on that host, including the previous bot image. Skip it while a rollback might be needed.
 
 Matrix sync stops when `matrix.forum.balanceanalytics.io` presents a certificate whose hostname does not match. The poll loop keeps running. Set `MATRIX_SYNC=0` to skip that login.
 
@@ -31,11 +31,10 @@ The canonical branch, pull-request, merge, and after-merge cleanup path lives in
 
 - Agents never merge. The user reviews and merges.
 - Never commit or push directly to `main`.
-- Fetch, then branch from current `origin/main`. Name a feature branch `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
+- Name a feature branch `cursor/` plus the enhancement, in a few words that say what the change does (`cursor/keep-poll-loop-running`). Do not use a date, initials, or a name that only says who made the branch.
 - Commit only the intended files. Never commit `.env`, tokens, or `.cursor/handoff.md`.
 - Do not commit, push, or open a pull request unless that step was asked for.
 - Open a pull request into `main`. Use `.github/PULL_REQUEST_TEMPLATE.md` as the body and fill every section from the diff. Do not stop to ask what the description should say.
-- After the user merges, confirm the merge. If the working tree is clean, check out local `main` and run `git pull --ff-only` so it matches GitHub. Then follow the shared cleanup path in `branch-path.mdc`. Do this before any image rebuild.
 
 ## Session continuity
 
