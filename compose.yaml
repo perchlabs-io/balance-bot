@@ -1,7 +1,14 @@
 services:
   service:
     build: .
+    restart: unless-stopped
+    networks:
+      - balance_network
     ports:
-      - 8000:8000
+      - "127.0.0.1:6669:6669"
+      - "8000:8000"
     env_file:
       - .env
+
+networks:
+  balance_network:
