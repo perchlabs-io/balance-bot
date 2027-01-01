@@ -95,8 +95,16 @@ struct Delegator {
 struct Address {
     stake_address: String,
     ada_value: Decimal,
+    #[serde(default)]
     from_pool: String,
+    #[serde(default)]
     to_pool: String,
+}
+
+enum DelegationAlert {
+    Sent,
+    RetryLater,
+    TelegramFailed,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -230,22 +238,27 @@ async fn report_delegation(
     db: &Database,
     address: &str,
     departing: bool,
-) -> Result<bool, Box<dyn StdError>> {
+) -> Result<DelegationAlert, Box<dyn StdError>> {
     let rows = db.fetch_address_value(address).await?;
     let details = match address_from_rows(&rows) {
         Ok(Some(details)) => details,
         Ok(None) => {
-            eprintln!("no address data for {address}; skipping alert");
-            return Ok(true);
+            eprintln!("no address data for {address}; will retry");
+            return Ok(DelegationAlert::RetryLater);
         }
         Err(err) => {
             eprintln!("address data for {address} could not be read: {err}");
-            return Ok(true);
+            return Ok(DelegationAlert::RetryLater);
         }
     };
 
     let ada = format_ada(details.ada_value);
     let short = short_stake(&details.stake_address);
+    let to_pool = if details.to_pool.is_empty() {
+        "none"
+    } else {
+        details.to_pool.as_str()
+    };
     let message = if departing {
         formatdoc!(
             r#"
@@ -254,7 +267,7 @@ async fn report_delegation(
                 ▫️  To  {}"#,
             ada,
             short,
-            details.to_pool
+            to_pool
         )
     } else if !details.from_pool.is_empty() {
         formatdoc!(
@@ -286,13 +299,31 @@ async fn report_delegation(
                     "New arrivals"
                 }
             );
-            Ok(true)
+            Ok(DelegationAlert::Sent)
         }
         Err(err) => {
             eprintln!("telegram send failed: {err}");
-            Ok(false)
+            Ok(DelegationAlert::TelegramFailed)
         }
     }
+}
+
+fn store_block_epoch(prev: &mut Vec<HashMap<String, i64>>, row: &HashMap<String, i64>) {
+    if let Some(epoch) = row.get("epoch_no") {
+        if let Some(existing) = prev
+            .iter_mut()
+            .find(|stored| stored.get("epoch_no") == Some(epoch))
+        {
+            *existing = row.clone();
+            return;
+        }
+    }
+    prev.push(row.clone());
+}
+
+fn remove_delegator_row(prev: &mut Vec<HashMap<String, String>>, row: &HashMap<String, String>) {
+    let key = row_key(row);
+    prev.retain(|stored| row_key(stored) != key);
 }
 
 #[tokio::main]
@@ -416,8 +447,12 @@ async fn blocks(
         .await?;
 
     let Some(prev) = prevforged.as_ref() else {
-        *prevforged = Some(curforged);
-        println!("Startup block forge data loaded");
+        if curforged.is_empty() {
+            eprintln!("startup block query returned no rows; will retry");
+        } else {
+            *prevforged = Some(curforged);
+            println!("Startup block forge data loaded");
+        }
         return Ok(());
     };
 
@@ -444,9 +479,11 @@ async fn blocks(
     }
 
     println!(" -- New block or slot data!  Sending message....");
+    let mut pending = false;
     for row in &blockdiff {
         let Ok(parsed) = parse_blocks(row) else {
             eprintln!("block row could not be formatted; skipping alert");
+            pending = true;
             continue;
         };
         let blockmsg = format!(
@@ -458,9 +495,14 @@ async fn blocks(
             println!("Task - Forged Blocks Complete");
             return Ok(());
         }
+        if let Some(prev) = prevforged.as_mut() {
+            store_block_epoch(prev, row);
+        }
     }
 
-    *prevforged = Some(curforged);
+    if !pending {
+        *prevforged = Some(curforged);
+    }
     println!("Task - Forged Blocks Complete");
     Ok(())
 }
@@ -473,21 +515,33 @@ async fn delegators(
         .fetch_delegator_data("Select * from balance.bot_delegator_list")
         .await?;
 
-    let Some(prev) = prevdelegators.as_ref() else {
-        *prevdelegators = Some(curdelegators);
-        println!("Startup delegator data loaded");
-        return Ok(());
-    };
-
-    if curdelegators.is_empty() && !prev.is_empty() {
-        eprintln!("delegator list came back empty; keeping previous snapshot");
+    if prevdelegators.is_none() {
+        if curdelegators.is_empty() {
+            eprintln!("startup delegator query returned no rows; will retry");
+        } else {
+            *prevdelegators = Some(curdelegators);
+            println!("Startup delegator data loaded");
+        }
         return Ok(());
     }
 
-    println!("Checking for delegator updates");
-    let departures = dropped_rows(prev, &curdelegators);
-    let arrivals = changed_rows(prev, &curdelegators);
-    let mut alert_failed = false;
+    let (departures, arrivals) = {
+        let Some(prev) = prevdelegators.as_ref() else {
+            return Ok(());
+        };
+
+        if curdelegators.is_empty() && !prev.is_empty() {
+            eprintln!("delegator list came back empty; keeping previous snapshot");
+            return Ok(());
+        }
+
+        println!("Checking for delegator updates");
+        (
+            dropped_rows(prev, &curdelegators),
+            changed_rows(prev, &curdelegators),
+        )
+    };
+    let mut pending = false;
 
     if departures.is_empty() {
         println!(" -- No departures found");
@@ -499,40 +553,76 @@ async fn delegators(
                     "departure row missing stake address (columns: {:?})",
                     row.keys().collect::<Vec<_>>()
                 );
+                pending = true;
                 continue;
             };
-            if !report_delegation(db, address, true).await? {
-                alert_failed = true;
-                break;
-            }
-        }
-    }
-
-    if !alert_failed {
-        if arrivals.is_empty() {
-            println!(" -- No arrivals found");
-        } else {
-            println!(" -- New arrivals found....processing");
-            for row in &arrivals {
-                let Some(address) = stake_address_from_row(row) else {
-                    eprintln!(
-                        "arrival row missing stake address (columns: {:?})",
-                        row.keys().collect::<Vec<_>>()
-                    );
-                    continue;
-                };
-                if !report_delegation(db, address, false).await? {
-                    alert_failed = true;
-                    break;
+            match report_delegation(db, address, true).await {
+                Ok(DelegationAlert::Sent) => {
+                    if let Some(prev) = prevdelegators.as_mut() {
+                        remove_delegator_row(prev, row);
+                    }
+                }
+                Ok(DelegationAlert::RetryLater) => {
+                    pending = true;
+                }
+                Ok(DelegationAlert::TelegramFailed) => {
+                    eprintln!("delegator alert failed; will retry on the next check");
+                    println!("Task - Delegators Complete");
+                    return Ok(());
+                }
+                Err(err) => {
+                    if is_connection_failure(err.as_ref()) {
+                        return Err(err);
+                    }
+                    eprintln!("address lookup failed for {address}: {err}");
+                    pending = true;
                 }
             }
         }
     }
 
-    if !alert_failed {
-        *prevdelegators = Some(curdelegators);
+    if arrivals.is_empty() {
+        println!(" -- No arrivals found");
     } else {
-        eprintln!("delegator alert failed; will retry on the next check");
+        println!(" -- New arrivals found....processing");
+        for row in &arrivals {
+            let Some(address) = stake_address_from_row(row) else {
+                eprintln!(
+                    "arrival row missing stake address (columns: {:?})",
+                    row.keys().collect::<Vec<_>>()
+                );
+                pending = true;
+                continue;
+            };
+            match report_delegation(db, address, false).await {
+                Ok(DelegationAlert::Sent) => {
+                    if let Some(prev) = prevdelegators.as_mut() {
+                        prev.push(row.clone());
+                    }
+                }
+                Ok(DelegationAlert::RetryLater) => {
+                    pending = true;
+                }
+                Ok(DelegationAlert::TelegramFailed) => {
+                    eprintln!("delegator alert failed; will retry on the next check");
+                    println!("Task - Delegators Complete");
+                    return Ok(());
+                }
+                Err(err) => {
+                    if is_connection_failure(err.as_ref()) {
+                        return Err(err);
+                    }
+                    eprintln!("address lookup failed for {address}: {err}");
+                    pending = true;
+                }
+            }
+        }
+    }
+
+    if pending {
+        eprintln!("delegator alert still pending; will retry on the next check");
+    } else {
+        *prevdelegators = Some(curdelegators);
     }
     println!("Task - Delegators Complete");
     Ok(())
@@ -547,8 +637,12 @@ async fn stake(
         .await?;
 
     let Some(prev) = prevpoolstake.as_ref() else {
-        *prevpoolstake = Some(curpoolstake);
-        println!("Startup pool stake data loaded");
+        if curpoolstake.is_empty() {
+            eprintln!("startup pool stake query returned no rows; will retry");
+        } else {
+            *prevpoolstake = Some(curpoolstake);
+            println!("Startup pool stake data loaded");
+        }
         return Ok(());
     };
 
@@ -619,7 +713,7 @@ impl Database {
         let db_name = env::var("DB_NAME").map_err(|_| "DB_NAME is not set")?;
 
         let connect_params = format!(
-            "host={} port={} user={} password={} dbname={}",
+            "host={} port={} user={} password={} dbname={} options='-c statement_timeout=15000'",
             host_address, port, user, password, db_name
         );
 

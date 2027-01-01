@@ -5,7 +5,7 @@ services:
     networks:
       - balance_network
     ports:
-      - "6669:6669"
+      - "127.0.0.1:6669:6669"
       - "8000:8000"
     env_file:
       - .env
