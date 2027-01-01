@@ -19,7 +19,9 @@ Keep the poll loop alive. A failed query, an empty address lookup, or a Telegram
 
 Use one Postgres connection and reconnect when it closes. Build the image in release mode. `compose.yaml` restarts the container unless it was stopped on purpose.
 
-A code change does not reach the host until the image is rebuilt and the container is recreated.
+A code change does not reach the host until the image is rebuilt and the container is recreated. Build from a local checkout with `DOCKER_HOST=ssh://gilbertnm@10.10.88.3` and `COMPOSE_PROJECT_NAME=balance-bot`. The server does not keep a copy of this source tree. A rebuild does not need an image prune first. After the new container is confirmed healthy, docker image prune, run with the same DOCKER_HOST, removes all dangling images on that host, including the previous bot image. Skip it while a rollback might be needed.
+
+Matrix sync stops when `matrix.forum.balanceanalytics.io` presents a certificate whose hostname does not match. The poll loop keeps running. Set `MATRIX_SYNC=0` to skip that login.
 
 ## Working mode
 

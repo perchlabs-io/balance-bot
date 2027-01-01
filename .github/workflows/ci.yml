@@ -23,8 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Pinned to match the rust:1.76 image used by the Dockerfile.
-      - uses: dtolnay/rust-toolchain@1.76
+      # Pinned to match the rust:1.82 image used by the Dockerfile.
+      - uses: dtolnay/rust-toolchain@1.82
         with:
           components: rustfmt, clippy
 
